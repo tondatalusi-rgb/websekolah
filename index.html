@@ -478,6 +478,9 @@
                 </div>
                 <div class="d-flex align-items-center gap-3">
                     <span class="badge bg-primary bg-opacity-75 rounded-pill px-2 py-1" id="top-badge-role">Portal Publik</span>
+                    <span class="badge bg-success bg-opacity-75 rounded-pill px-2 py-1" id="top-realtime-badge" title="Status Sinkronisasi Real-Time Google Spreadsheet">
+                        <i class="bi bi-broadcast me-1"></i>Live Sheet
+                    </span>
                     <a href="javascript:void(0)" onclick="app.openAdminOrLogin()" class="fw-semibold">
                         <i class="bi bi-shield-lock me-1"></i><span id="top-auth-label">Login Admin</span>
                     </a>
@@ -1293,6 +1296,8 @@ function doPost(e) {
             webhookUrl: '',
             autoSync: false,
             autoPullAudit: true,
+            realtimeEnabled: true,
+            realtimeIntervalSec: 30,
             lastSync: '-',
             lastStatus: 'Belum terhubung',
             syncHistory: []
@@ -1319,6 +1324,8 @@ function doPost(e) {
             pasFoto: null,
             sertifikatPrestasi: null
         },
+        realtimeTimer: null,
+        isSyncingAll: false,
 
         getGradesByLevel(level) {
             const lvl = String(level || '').toUpperCase();
@@ -1375,6 +1382,14 @@ function doPost(e) {
             this.navigate('beranda');
             // FITUR BARU: Ambil otomatis nama satuan pendidikan & identitas dari Spreadsheet
             this.autoLoadIdentityFromSpreadsheet();
+            this.startRealtimePolling();
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden) {
+                    this.stopRealtimePolling();
+                } else {
+                    this.startRealtimePolling();
+                }
+            });
         },
 
         loadData() {
@@ -1399,8 +1414,10 @@ function doPost(e) {
                     }
                     if (!this.data.spreadsheetConfig) {
                         this.data.spreadsheetConfig = JSON.parse(JSON.stringify(DEFAULT_SEED_DATA.spreadsheetConfig));
-                    } else if (this.data.spreadsheetConfig.autoPullAudit === undefined) {
-                        this.data.spreadsheetConfig.autoPullAudit = true;
+                    } else {
+                        if (this.data.spreadsheetConfig.autoPullAudit === undefined) this.data.spreadsheetConfig.autoPullAudit = true;
+                        if (this.data.spreadsheetConfig.realtimeEnabled === undefined) this.data.spreadsheetConfig.realtimeEnabled = true;
+                        if (!this.data.spreadsheetConfig.realtimeIntervalSec) this.data.spreadsheetConfig.realtimeIntervalSec = 30;
                     }
                     if (!Array.isArray(this.data.learningMaterials)) {
                         this.data.learningMaterials = JSON.parse(JSON.stringify(DEFAULT_SEED_DATA.learningMaterials));
@@ -1599,6 +1616,97 @@ function doPost(e) {
                 }
             } catch (err) {
                 console.warn('Auto-load identitas dari Spreadsheet gagal, menggunakan data lokal:', err);
+            }
+        },
+
+        startRealtimePolling() {
+            this.stopRealtimePolling();
+            const cfg = this.data.spreadsheetConfig || {};
+            if (!cfg.realtimeEnabled) return;
+            const url = (cfg.webhookUrl || DEFAULT_SPREADSHEET_WEBHOOK_URL || '').trim();
+            if (!url || !url.startsWith('http') || url.includes('GANTI_DENGAN_ID_ANDA')) return;
+
+            const intervalMs = Math.max(10, Number(cfg.realtimeIntervalSec || 30)) * 1000;
+            this.syncAllModulesFromSpreadsheet(true);
+            this.realtimeTimer = setInterval(() => {
+                if (!document.hidden && this.data.spreadsheetConfig?.realtimeEnabled) {
+                    this.syncAllModulesFromSpreadsheet(true);
+                }
+            }, intervalMs);
+            this.updateRealtimeBadge('active');
+        },
+
+        stopRealtimePolling() {
+            if (this.realtimeTimer) {
+                clearInterval(this.realtimeTimer);
+                this.realtimeTimer = null;
+            }
+            this.updateRealtimeBadge('paused');
+        },
+
+        updateRealtimeBadge(state = 'active') {
+            const el = document.getElementById('top-realtime-badge');
+            if (!el) return;
+            if (state === 'syncing') {
+                el.className = 'badge bg-warning text-dark rounded-pill px-2 py-1';
+                el.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i>Syncing...';
+            } else if (state === 'active') {
+                el.className = 'badge bg-success bg-opacity-75 rounded-pill px-2 py-1';
+                el.innerHTML = '<i class="bi bi-broadcast me-1"></i>Live Sheet';
+            } else {
+                el.className = 'badge bg-secondary bg-opacity-75 rounded-pill px-2 py-1';
+                el.innerHTML = '<i class="bi bi-pause-circle me-1"></i>Offline';
+            }
+        },
+
+        async syncAllModulesFromSpreadsheet(silent = false) {
+            if (this.isSyncingAll) return;
+            const url = (this.data.spreadsheetConfig?.webhookUrl || DEFAULT_SPREADSHEET_WEBHOOK_URL || '').trim();
+            if (!url || !url.startsWith('http') || url.includes('GANTI_DENGAN_ID_ANDA')) {
+                if (!silent) this.toast('URL Web App Google Apps Script belum diatur.', 'danger');
+                return;
+            }
+
+            const realtimeModules = [
+                'identity', 'announcements', 'agendas', 'teachers', 'students',
+                'classes', 'achievements', 'galleries', 'documents', 'news',
+                'ppdbConfig', 'ppdbApplicants', 'learningMaterials', 'visitorStats'
+            ];
+
+            this.isSyncingAll = true;
+            this.updateRealtimeBadge('syncing');
+            let hasChanged = false;
+
+            try {
+                for (const mod of realtimeModules) {
+                    const beforeSnap = JSON.stringify(mod === 'identity' ? this.data.identity : (mod === 'ppdbConfig' ? this.data.ppdbConfig : (mod === 'visitorStats' ? this.data.visitorStats : this.data[mod])));
+                    await this.pullFromSpreadsheet(mod, true);
+                    const afterSnap = JSON.stringify(mod === 'identity' ? this.data.identity : (mod === 'ppdbConfig' ? this.data.ppdbConfig : (mod === 'visitorStats' ? this.data.visitorStats : this.data[mod])));
+                    if (beforeSnap !== afterSnap) hasChanged = true;
+                }
+
+                const isModalOpen = document.querySelector('.modal.show');
+                if (hasChanged && !isModalOpen) {
+                    this.applyIdentityToUI();
+                    const isPublic = !document.getElementById('public-app').classList.contains('d-none');
+                    if (isPublic) {
+                        if (!['ppdb', 'kontak'].includes(this.currentRoute)) {
+                            this.navigate(this.currentRoute);
+                        }
+                    } else if (['dashboard', 'berita', 'ppdb', 'guru', 'siswa', 'rombel', 'pengumuman', 'agenda', 'prestasi', 'galeri', 'dokumen', 'ruang-belajar', 'statistik'].includes(this.currentAdminPage)) {
+                        this.navigateAdmin(this.currentAdminPage);
+                    }
+                }
+
+                if (!silent) {
+                    this.toast(`Sinkronisasi real-time selesai (${realtimeModules.length} modul diperiksa${hasChanged ? ', data diperbarui' : ', sudah terbaru'}).`);
+                }
+            } catch (err) {
+                console.warn('Realtime sync error:', err);
+                if (!silent) this.toast('Gagal melakukan sinkronisasi real-time.', 'danger');
+            } finally {
+                this.isSyncingAll = false;
+                this.updateRealtimeBadge(this.data.spreadsheetConfig?.realtimeEnabled ? 'active' : 'paused');
             }
         },
 
@@ -4293,9 +4401,19 @@ function doPost(e) {
                                 <input class="form-check-input" type="checkbox" id="ss-auto-sync" ${cfg.autoSync ? 'checked' : ''}>
                                 <label class="form-check-label small fw-semibold" for="ss-auto-sync">Auto-Sync otomatis ke Spreadsheet setiap kali Tambah/Edit data (termasuk Audit Log &amp; Role)</label>
                             </div>
-                            <div class="form-check form-switch mb-3">
+                            <div class="form-check form-switch mb-2">
                                 <input class="form-check-input" type="checkbox" id="ss-auto-pull-audit" ${cfg.autoPullAudit !== false ? 'checked' : ''}>
                                 <label class="form-check-label small fw-semibold" for="ss-auto-pull-audit">Auto-Pull Audit Log &amp; Riwayat Login dari Spreadsheet saat membuka menu Audit Log</label>
+                            </div>
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" id="ss-realtime-enabled" ${cfg.realtimeEnabled !== false ? 'checked' : ''}>
+                                <label class="form-check-label small fw-semibold" for="ss-realtime-enabled">Aktifkan Sinkronisasi Real-Time Otomatis dari Spreadsheet</label>
+                            </div>
+                            <div class="mb-3" style="max-width:240px;">
+                                <label class="form-label small fw-semibold">Interval Cek Data (detik)</label>
+                                <select id="ss-realtime-interval" class="form-select form-select-sm">
+                                    ${[15, 30, 60, 120].map(sec => `<option value="${sec}" ${Number(cfg.realtimeIntervalSec || 30) === sec ? 'selected' : ''}>Setiap ${sec} detik</option>`).join('')}
+                                </select>
                             </div>
                             <button type="submit" class="btn btn-primary rounded-pill px-4 fw-bold"><i class="bi bi-save me-1"></i>Simpan Pengaturan</button>
                         </form>
@@ -4305,6 +4423,7 @@ function doPost(e) {
                         <h6 class="fw-bold mb-3">Sinkronisasi Data (Push / Pull)</h6>
                         <div class="d-flex flex-wrap gap-2 mb-3">
                             <button onclick="app.pushAllToSpreadsheet()" class="btn btn-success btn-sm rounded-pill px-3 fw-semibold"><i class="bi bi-cloud-upload me-1"></i>Push Semua Modul ke Spreadsheet</button>
+                            <button onclick="app.syncAllModulesFromSpreadsheet(false)" class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold"><i class="bi bi-arrow-repeat me-1"></i>Pull Semua Sekarang</button>
                         </div>
                         <div class="table-responsive">
                             <table class="table table-sm table-hover align-middle mb-0">
@@ -4363,6 +4482,13 @@ function doPost(e) {
             this.data.spreadsheetConfig.webhookUrl = document.getElementById('ss-webhook-url').value.trim();
             this.data.spreadsheetConfig.autoSync = document.getElementById('ss-auto-sync').checked;
             this.data.spreadsheetConfig.autoPullAudit = document.getElementById('ss-auto-pull-audit').checked;
+            this.data.spreadsheetConfig.realtimeEnabled = document.getElementById('ss-realtime-enabled').checked;
+            this.data.spreadsheetConfig.realtimeIntervalSec = Number(document.getElementById('ss-realtime-interval').value || 30);
+            if (this.data.spreadsheetConfig.realtimeEnabled) {
+                this.startRealtimePolling();
+            } else {
+                this.stopRealtimePolling();
+            }
             this.saveData();
             this.logAudit('Memperbarui konfigurasi integrasi Google Spreadsheet.');
             this.toast('Pengaturan Spreadsheet berhasil disimpan!');
