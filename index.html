@@ -304,6 +304,163 @@
                 width: 265px;
             }
         }
+
+        /* ================= ENHANCEMENT RESPONSIVE HP (MOBILE) ================= */
+        /* Mencegah teks panjang atau URL merusak lebar layar HP */
+        html, body {
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+        .sp-card, .modal-body, .table-responsive {
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+        }
+
+        /* Backdrop gelap untuk Sidebar Admin di layar HP */
+        .admin-sidebar-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(2px);
+            z-index: 1035;
+        }
+        .admin-sidebar-backdrop.show {
+            display: block;
+        }
+
+        /* Penyesuaian khusus layar Tablet & HP (< 992px) */
+        @media (max-width: 991.98px) {
+            /* Sidebar Admin default tertutup (slide keluar ke kiri) di HP */
+            .admin-sidebar {
+                position: fixed !important;
+                left: 0;
+                top: 0;
+                bottom: 0;
+                height: 100vh;
+                width: 270px !important;
+                z-index: 1045 !important;
+                transform: translateX(-100%);
+                transition: transform 0.28s ease;
+                box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+            }
+            .admin-sidebar.mobile-open {
+                transform: translateX(0) !important;
+            }
+            .admin-sidebar.collapsed {
+                transform: translateX(-100%) !important;
+            }
+        }
+
+        /* Penyesuaian khusus layar HP (< 768px) */
+        @media (max-width: 767.98px) {
+            /* Header identitas sekolah lebih ringkas */
+            .sp-header-main {
+                padding: 0.65rem 0;
+            }
+            #header-logo-wrap img,
+            #header-logo-wrap > div {
+                width: 40px !important;
+                height: 40px !important;
+            }
+            #header-school-name {
+                font-size: 1rem !important;
+                line-height: 1.2 !important;
+            }
+            #header-school-tagline {
+                font-size: 0.72rem !important;
+            }
+
+            /* Hero slider teks & tombol lebih pas di HP */
+            .sp-hero-slide, .sp-hero-overlay {
+                min-height: 320px !important;
+            }
+            .sp-hero-overlay .display-5 {
+                font-size: 1.65rem !important;
+                line-height: 1.25 !important;
+            }
+            .sp-hero-overlay .lead {
+                font-size: 0.92rem !important;
+                margin-bottom: 1.25rem !important;
+            }
+            .sp-hero-overlay .btn-lg {
+                padding: 0.55rem 1.15rem !important;
+                font-size: 0.88rem !important;
+            }
+
+            /* Counter statistik di bawah hero tidak terlalu menumpuk */
+            section.container[style*="margin-top"] {
+                margin-top: -1.5rem !important;
+            }
+            .sp-kpi-icon {
+                width: 40px !important;
+                height: 40px !important;
+                font-size: 1.15rem !important;
+                border-radius: 0.65rem !important;
+            }
+            .sp-card .fs-3 {
+                font-size: 1.35rem !important;
+            }
+
+            /* Ukuran judul halaman & padding konten lebih lega */
+            h1.fw-extrabold {
+                font-size: 1.55rem !important;
+            }
+            h2.sp-section-title {
+                font-size: 1.35rem !important;
+            }
+            .sp-card.p-md-5 {
+                padding: 1.25rem !important;
+            }
+            .sp-card.p-4 {
+                padding: 1rem !important;
+            }
+
+            /* Tabs PPDB bisa di-scroll ke samping tanpa turun baris berantakan */
+            #ppdbTabs {
+                flex-wrap: nowrap !important;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                padding-bottom: 0.35rem;
+            }
+            #ppdbTabs .nav-link {
+                white-space: nowrap;
+                font-size: 0.85rem;
+                padding: 0.45rem 0.9rem;
+            }
+
+            /* Rasio peta di HP lebih tinggi agar mudah dilihat */
+            .ratio.ratio-21x9 {
+                --bs-aspect-ratio: 60% !important;
+            }
+
+            /* Tabel di HP scroll horizontal halus */
+            .table-responsive {
+                -webkit-overflow-scrolling: touch;
+                font-size: 0.82rem;
+            }
+            .table th, .table td {
+                white-space: nowrap;
+            }
+
+            /* Admin topbar & padding */
+            .admin-topbar {
+                padding: 0.6rem 0.85rem !important;
+            }
+            #admin-main-content {
+                padding: 0.85rem !important;
+            }
+
+            /* Toast notifikasi di HP full-width di bawah */
+            #sp-toast-container {
+                left: 0.75rem;
+                right: 0.75rem;
+                bottom: 0.75rem;
+            }
+            #sp-toast-container .toast {
+                width: 100%;
+            }
+        }
     </style>
 </head>
 <body>
@@ -464,6 +621,8 @@
     <!-- ADMIN SAAS CONTAINER -->
     <div id="admin-app" class="d-none">
         <div class="admin-wrapper">
+            <!-- Backdrop untuk menutup sidebar admin di HP -->
+            <div id="admin-sidebar-backdrop" class="admin-sidebar-backdrop" onclick="app.closeMobileAdminSidebar()"></div>
             <!-- Admin Sidebar -->
             <aside class="admin-sidebar" id="admin-sidebar">
                 <div class="p-3 border-bottom border-secondary border-opacity-25 d-flex align-items-center justify-content-between">
@@ -2943,7 +3102,21 @@ function doPost(e) {
         },
 
         toggleSidebar() {
-            document.getElementById('admin-sidebar').classList.toggle('collapsed');
+            const sb = document.getElementById('admin-sidebar');
+            const bd = document.getElementById('admin-sidebar-backdrop');
+            if (window.innerWidth < 992) {
+                const isOpen = sb.classList.toggle('mobile-open');
+                if (bd) bd.classList.toggle('show', isOpen);
+            } else {
+                sb.classList.toggle('collapsed');
+            }
+        },
+
+        closeMobileAdminSidebar() {
+            const sb = document.getElementById('admin-sidebar');
+            const bd = document.getElementById('admin-sidebar-backdrop');
+            if (sb) sb.classList.remove('mobile-open');
+            if (bd) bd.classList.remove('show');
         },
 
         getAllowedAdminPages() {
@@ -2990,6 +3163,7 @@ function doPost(e) {
         },
 
         navigateAdmin(page) {
+            if (window.innerWidth < 992) this.closeMobileAdminSidebar();
             if (this.currentAdminPage === 'ruang-belajar') {
                 const sEl = document.getElementById('adm-rb-subject');
                 const cEl = document.getElementById('adm-rb-class');
