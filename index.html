@@ -2160,22 +2160,133 @@ function doPost(e) {
             </div>`;
         },
 
+
+        isValidUrl(val) {
+            if (!val) return false;
+            const s = String(val).trim();
+            return /^https?:\/\//i.test(s) || /^data:[^;]+;base64,/i.test(s);
+        },
+
+        normalizeDocUrl(rawUrl) {
+            const s = String(rawUrl || '').trim();
+            if (!s) return { viewUrl: '', downloadUrl: '', embedUrl: '', isDrive: false, isPdf: false, isImage: false, host: '' };
+            let host = '';
+            try {
+                const u = new URL(s);
+                host = u.hostname;
+            } catch (e) {}
+
+            // Google Drive file link: https://drive.google.com/file/d/<ID>/view...
+            const driveFileMatch = s.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+            const driveOpenMatch = s.match(/drive\.google\.com\/(?:open|uc)\?.*[?&]id=([a-zA-Z0-9_-]+)/);
+            const driveId = (driveFileMatch && driveFileMatch[1]) || (driveOpenMatch && driveOpenMatch[1]) || '';
+
+            if (driveId) {
+                return {
+                    viewUrl: `https://drive.google.com/file/d/${driveId}/preview`,
+                    downloadUrl: `https://drive.google.com/uc?export=download&id=${driveId}`,
+                    embedUrl: `https://drive.google.com/file/d/${driveId}/preview`,
+                    isDrive: true,
+                    isPdf: false,
+                    isImage: false,
+                    host: 'drive.google.com'
+                };
+            }
+
+            const isPdf = /\.pdf(\?|#|$)/i.test(s);
+            const isImage = /\.(png|jpe?g|gif|webp|bmp|svg)(\?|#|$)/i.test(s) || /^data:image\//i.test(s);
+            return {
+                viewUrl: s,
+                downloadUrl: s,
+                embedUrl: s,
+                isDrive: false,
+                isPdf,
+                isImage,
+                host: host || 'tautan eksternal'
+            };
+        },
+
+        renderDocLinkPreview(doc) {
+            const raw = (doc && doc.fileUrl) ? String(doc.fileUrl).trim() : '';
+            if (!this.isValidUrl(raw)) {
+                return `<span class="badge bg-light text-muted border"><i class="bi bi-file-earmark me-1"></i>File Lokal</span>`;
+            }
+            const info = this.normalizeDocUrl(raw);
+            if (info.isImage) {
+                return `
+                    <div class="d-flex align-items-center gap-2 mt-1">
+                        <img src="${this.escapeHtml(info.viewUrl)}" alt="${this.escapeHtml(doc.title)}" class="rounded-2 border bg-light" style="width:56px;height:40px;object-fit:cover;cursor:pointer;" onclick="app.openDocPreviewModal('${this.escapeHtml(doc.id)}')">
+                        <button type="button" onclick="app.openDocPreviewModal('${this.escapeHtml(doc.id)}')" class="btn btn-sm btn-link p-0 text-decoration-none small">Preview</button>
+                    </div>`;
+            }
+            return `
+                <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
+                    <span class="badge bg-info bg-opacity-10 text-primary border border-info-subtle"><i class="bi bi-link-45deg me-1"></i>${this.escapeHtml(info.host)}</span>
+                    <button type="button" onclick="app.openDocPreviewModal('${this.escapeHtml(doc.id)}')" class="btn btn-sm btn-outline-secondary py-0 px-2 rounded-pill" style="font-size:0.72rem;"><i class="bi bi-eye me-1"></i>Preview</button>
+                </div>`;
+        },
+
+        openDocPreviewModal(id) {
+            const doc = (this.data.documents || []).find(d => d.id === id);
+            if (!doc) return;
+            const raw = String(doc.fileUrl || '').trim();
+            if (!this.isValidUrl(raw)) {
+                this.toast('Dokumen ini tidak memiliki alamat link eksternal.', 'info');
+                return;
+            }
+            const info = this.normalizeDocUrl(raw);
+            let previewBody = '';
+            if (info.isImage) {
+                previewBody = `<div class="text-center bg-light p-3 rounded-3 border"><img src="${this.escapeHtml(info.viewUrl)}" alt="${this.escapeHtml(doc.title)}" class="img-fluid rounded-2" style="max-height:60vh;object-fit:contain;"></div>`;
+            } else if (info.isDrive || info.isPdf) {
+                previewBody = `<div class="ratio ratio-16x9 rounded-3 overflow-hidden border bg-light"><iframe src="${this.escapeHtml(info.embedUrl)}" loading="lazy" allow="autoplay"></iframe></div>`;
+            } else {
+                previewBody = `
+                    <div class="p-4 rounded-3 border bg-light">
+                        <div class="d-flex align-items-start gap-3">
+                            <div class="sp-kpi-icon bg-primary bg-opacity-10 text-primary flex-shrink-0"><i class="bi bi-link-45deg"></i></div>
+                            <div class="min-w-0 flex-grow-1">
+                                <div class="fw-bold mb-1">Preview Tautan Dokumen</div>
+                                <div class="small text-muted mb-2">Domain: <strong>${this.escapeHtml(info.host)}</strong> • Kategori: <strong>${this.escapeHtml(doc.category)}</strong> • Ukuran: <strong>${this.escapeHtml(doc.size)}</strong></div>
+                                <div class="p-2 bg-white border rounded-2 small text-break mb-2">${this.escapeHtml(raw)}</div>
+                                <div class="small text-secondary">Klik tombol <strong>Unduh &amp; Buka Link Baru</strong> di bawah untuk mengarahkan ke link baru dan memicu unduhan otomatis.</div>
+                            </div>
+                        </div>
+                    </div>`;
+            }
+
+            document.getElementById('universalModalTitle').textContent = `Preview Dokumen: ${doc.title}`;
+            document.getElementById('universalModalBody').innerHTML = `
+                ${previewBody}
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-3 border-top">
+                    <div class="small text-muted text-truncate" style="max-width:60%;">Link: <code>${this.escapeHtml(raw)}</code></div>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Tutup</button>
+                        <button type="button" onclick="app.downloadDoc('${this.escapeHtml(doc.id)}')" class="btn btn-primary rounded-pill px-4 fw-bold">
+                            <i class="bi bi-download me-1"></i>Unduh &amp; Buka Link Baru
+                        </button>
+                    </div>
+                </div>`;
+            new bootstrap.Modal(document.getElementById('universalModal')).show();
+        },
+
         viewDokumen() {
             return `${this.pageHeader('Download Dokumen', 'Unduh brosur, kalender pendidikan, dan dokumen resmi.', 'Dokumen')}
             <div class="container pb-5">
                 <div class="sp-card p-4">
                     <div class="table-responsive">
                         <table class="table table-hover align-middle">
-                            <thead class="table-light"><tr><th>Nama Dokumen</th><th>Kategori</th><th>Ukuran</th><th>Tanggal</th><th>Unduhan</th><th>Aksi</th></tr></thead>
+                            <thead class="table-light"><tr><th>Nama Dokumen</th><th>Preview Link</th><th>Kategori</th><th>Ukuran</th><th>Tanggal</th><th>Unduhan</th><th>Aksi</th></tr></thead>
                             <tbody>
                                 ${this.data.documents.map(d => `
                                 <tr>
                                     <td class="fw-semibold"><i class="bi bi-file-earmark-pdf-fill text-danger me-2"></i>${this.escapeHtml(d.title)}</td>
+                                    <td>${this.renderDocLinkPreview(d)}</td>
                                     <td><span class="badge bg-light text-dark border">${this.escapeHtml(d.category)}</span></td>
                                     <td>${this.escapeHtml(d.size)}</td>
                                     <td class="small text-muted">${this.escapeHtml(d.date)}</td>
                                     <td><span class="badge bg-info bg-opacity-10 text-primary">${d.downloads || 0}x</span></td>
-                                    <td><button onclick="app.downloadDoc('${d.id}')" class="btn btn-sm btn-primary rounded-pill px-3"><i class="bi bi-download me-1"></i>Unduh</button></td>
+                                    <td class="text-nowrap"><button onclick="app.downloadDoc('${d.id}')" class="btn btn-sm btn-primary rounded-pill px-3"><i class="bi bi-download me-1"></i>Unduh</button></td>
                                 </tr>`).join('')}
                             </tbody>
                         </table>
@@ -2189,8 +2300,38 @@ function doPost(e) {
             if (!doc) return;
             doc.downloads = (doc.downloads || 0) + 1;
             this.saveData();
-            this.toast(`Mengunduh: ${doc.title}`);
-            this.navigate('dokumen');
+
+            const raw = String(doc.fileUrl || '').trim();
+            if (this.isValidUrl(raw)) {
+                const info = this.normalizeDocUrl(raw);
+                // 1. Arahkan ke link baru di tab baru
+                window.open(info.viewUrl, '_blank', 'noopener,noreferrer');
+                // 2. Picu download otomatis via anchor tersembunyi
+                const a = document.createElement('a');
+                a.href = info.downloadUrl;
+                a.download = doc.title || 'dokumen';
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                this.toast(`Membuka link baru & mengunduh otomatis: ${doc.title}`);
+            } else {
+                // Fallback jika fileUrl bukan URL (misalnya nama file lokal)
+                const blob = new Blob([`Dokumen: ${doc.title}\nKategori: ${doc.category}\nTanggal: ${doc.date}\nFile: ${raw || doc.title}`], { type: 'application/octet-stream' });
+                const blobUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = blobUrl;
+                a.download = raw || `${doc.title}.txt`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+                this.toast(`Mengunduh otomatis: ${doc.title}`);
+            }
+            if (this.currentRoute === 'dokumen') {
+                this.navigate('dokumen');
+            }
         },
 
         viewPpdb() {
