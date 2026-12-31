@@ -631,7 +631,7 @@
                             <i class="bi bi-grid-1x2-fill"></i>
                         </div>
                         <div class="min-w-0">
-                            <div class="fw-bold text-white small text-truncate">SMPN 10 BANAWA SELATAN</div>
+                            <div id="sidebar-school-name" class="fw-bold text-white small text-truncate">SMPN 10 BANAWA SELATAN</div>
                             <div class="text-info" style="font-size:0.7rem;" id="sidebar-role-badge">Super Admin</div>
                         </div>
                     </div>
@@ -761,6 +761,11 @@
 
     <script>
     const STORAGE_KEY = 'school_portal_cms_v1_data';
+
+    // === KONFIGURASI KHUSUS GITHUB PAGES ===
+    // Tempel URL Web App Google Apps Script (/exec) Anda di bawah ini agar
+    // setiap pengunjung otomatis membaca nama satuan pendidikan & identitas dari Spreadsheet.
+    const DEFAULT_SPREADSHEET_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbzkEtWDbYeotCm_0DfVhjMVwGPBiht6vBpHYRM09SO78HATecobZfWDOOnxwxmkIFECWg/exec';
 
     const APPS_SCRIPT_CODE = `// Tempel kode ini di Google Sheets > Extensions > Apps Script
 // Lalu Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone)
@@ -1368,6 +1373,8 @@ function doPost(e) {
             this.renderMobileNav();
             this.syncRoleLockUI();
             this.navigate('beranda');
+            // FITUR BARU: Ambil otomatis nama satuan pendidikan & identitas dari Spreadsheet
+            this.autoLoadIdentityFromSpreadsheet();
         },
 
         loadData() {
@@ -1447,6 +1454,10 @@ function doPost(e) {
                 } else {
                     this.data = JSON.parse(JSON.stringify(DEFAULT_SEED_DATA));
                     this.saveData();
+                }
+                // Jika di browser pengunjung URL webhook masih kosong, gunakan URL default GitHub
+                if (this.data.spreadsheetConfig && !this.data.spreadsheetConfig.webhookUrl && DEFAULT_SPREADSHEET_WEBHOOK_URL && !DEFAULT_SPREADSHEET_WEBHOOK_URL.includes('GANTI_DENGAN_ID_ANDA')) {
+                    this.data.spreadsheetConfig.webhookUrl = DEFAULT_SPREADSHEET_WEBHOOK_URL.trim();
                 }
             } catch (e) {
                 console.error('Error loading localStorage:', e);
@@ -1548,9 +1559,47 @@ function doPost(e) {
                 <a href="https://wa.me/${id.whatsapp}" target="_blank" class="btn btn-sm btn-outline-light rounded-circle"><i class="bi bi-whatsapp"></i></a>
             `;
 
+            const sbSchoolName = document.getElementById('sidebar-school-name');
+            if (sbSchoolName) sbSchoolName.textContent = id.name;
+
             const authLabel = this.isLoggedIn ? 'Dashboard' : 'Login Admin';
             document.getElementById('top-auth-label').textContent = authLabel;
             document.getElementById('hdr-auth-label').textContent = this.isLoggedIn ? 'Dashboard' : 'Login';
+        },
+
+        async autoLoadIdentityFromSpreadsheet() {
+            const params = new URLSearchParams(window.location.search);
+            const urlFromParam = params.get('sheet');
+            const url = (urlFromParam || this.data.spreadsheetConfig?.webhookUrl || DEFAULT_SPREADSHEET_WEBHOOK_URL || '').trim();
+            if (!url || !url.startsWith('http') || url.includes('GANTI_DENGAN_ID_ANDA')) return;
+
+            try {
+                const sep = url.includes('?') ? '&' : '?';
+                const res = await fetch(`${url}${sep}module=identity`);
+                const json = await res.json();
+                if (json && Array.isArray(json.rows) && json.rows.length > 0) {
+                    const row = json.rows[0];
+                    this.data.identity = { ...this.data.identity, ...row };
+                    if (!this.data.profile) this.data.profile = JSON.parse(JSON.stringify(DEFAULT_SEED_DATA.profile));
+                    if (row.sejarah !== undefined) this.data.profile.sejarah = String(row.sejarah);
+                    if (row.visi !== undefined) this.data.profile.visi = String(row.visi);
+                    if (row.misi !== undefined) {
+                        this.data.profile.misi = String(row.misi)
+                            .split(/\s*\|\s*|\r?\n/)
+                            .map(s => s.trim())
+                            .filter(Boolean);
+                    }
+                    this.data.spreadsheetConfig.webhookUrl = url;
+                    this.saveData();
+                    this.applyIdentityToUI();
+                    // Perbarui tampilan halaman yang sedang aktif agar nama sekolah ikut berubah
+                    if (!document.getElementById('public-app').classList.contains('d-none')) {
+                        this.navigate(this.currentRoute);
+                    }
+                }
+            } catch (err) {
+                console.warn('Auto-load identitas dari Spreadsheet gagal, menggunakan data lokal:', err);
+            }
         },
 
         renderDesktopNav() {
